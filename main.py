@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import datetime, timezone
 
 REGIONS=[('SG',['singapore','新加坡',' sg ']),('US',['united states','usa','美国','virginia','oregon','california','dallas','chicago','new york',' us ']),('HK',['hong kong','香港',' hk ']),('UK',['united kingdom','london','英国','伦敦',' uk ']),('JP',['japan','tokyo','osaka','日本','东京',' jp '])]
-LONG=['always free','forever free','free forever','lifetime','permanently free','长期免费','永久免费','终身免费','no expiry','never expires']
+LONG=['always free','always-free','forever free','free forever','lifetime free','permanently free','长期免费','永久免费','终身免费','no expiry','never expires']
 NOCARD=['no credit card','without credit card','no card required','无需绑卡','不用绑卡','免绑卡']
 CARD=['credit card required','card required','需要绑卡','需绑卡','绑定信用卡']
 CURATED=[
@@ -17,7 +17,7 @@ CURATED=[
 ]
 STATE={'updated_at':None,'items':[],'errors':[],'scanning':False}
 LOCK=threading.Lock()
-UA={'User-Agent':'vera-vps-deals-bot/1.0 (+public free VPS scanner)'}
+UA={'User-Agent':'vera-vps-deals-bot/1.1 (+public free VPS scanner)'}
 
 def fetch(url,timeout=15):
     req=urllib.request.Request(url,headers=UA)
@@ -26,6 +26,13 @@ def fetch(url,timeout=15):
 
 def clean(s):
     return re.sub(r'\s+',' ',html.unescape(re.sub(r'<[^>]+>',' ',s or ''))).strip()
+
+def relevant(title,text=''):
+    t=(title+' '+text).lower()
+    strong=any(k in t for k in ['free vps','free server','free cloud','free tier','free trial','always free','always-free','免费vps','免费服务器','免费云','0元','free ecs','free ec2','free vm','free instance'])
+    if not strong: return False
+    if not any(k in t for k in ['vps','server','cloud','ecs','ec2','instance','服务器','云']): return False
+    return True
 
 def score(item):
     t=(' '+item.get('title','')+' '+item.get('text','')+' ').lower()
@@ -38,14 +45,13 @@ def score(item):
     else: item.setdefault('card','未知/以官网为准')
     for i,(c,_) in enumerate(REGIONS):
         if c in regs: s+=30-i*3
-    if 'free' in t or '免费' in t or '$0' in t: s+=20
+    if 'free' in t or '免费' in t: s+=20
     if 'trial' in t or '试用' in t: s-=8
-    if 'vps' in t or 'cloud' in t or 'server' in t or '服务器' in t: s+=10
     item['score']=s
     return item
 
 def add(items,title,url,source,text='',date=''):
-    if title and url and url.startswith('http'):
+    if title and url and url.startswith('http') and relevant(title,text):
         items.append({'title':clean(title)[:180],'url':url,'source':source,'text':clean(text)[:600],'date':date,'long_term':False})
 
 def scan():
@@ -65,19 +71,17 @@ def scan():
         try:
             root=ET.fromstring(fetch(url))
             for node in root.iter('item'):
-                title=node.findtext('title',''); link=node.findtext('link',''); desc=node.findtext('description','')
-                if re.search(r'free|\$0|免费|always free',title+' '+desc,re.I):
-                    add(items,title,link,name,desc,node.findtext('pubDate',''))
+                add(items,node.findtext('title',''),node.findtext('link',''),name,node.findtext('description',''),node.findtext('pubDate',''))
         except Exception as e: errors.append(name+': '+str(e)[:100])
-    for q in ['free VPS','always free cloud server','free server Singapore Hong Kong Japan']:
+    for q in ['free VPS','always free cloud server','free tier cloud server']:
         try:
             u='https://hn.algolia.com/api/v1/search_by_date?query='+urllib.parse.quote(q)+'&tags=story&hitsPerPage=10'
             data=json.loads(fetch(u))
             for h in data.get('hits',[]):
-                add(items,h.get('title'),h.get('url') or ('https://news.ycombinator.com/item?id='+str(h.get('objectID'))),'Hacker News 公开讨论',q,h.get('created_at',''))
+                add(items,h.get('title'),h.get('url') or ('https://news.ycombinator.com/item?id='+str(h.get('objectID'))),'Hacker News 公开讨论','',h.get('created_at',''))
         except Exception as e: errors.append('HN '+q+': '+str(e)[:100])
     try:
-        u='https://api.github.com/search/repositories?q='+urllib.parse.quote('free vps OR always-free cloud')+'&sort=updated&order=desc&per_page=10'
+        u='https://api.github.com/search/repositories?q='+urllib.parse.quote('free-vps in:name,description')+'&sort=updated&order=desc&per_page=10'
         data=json.loads(fetch(u))
         for r in data.get('items',[]):
             add(items,r.get('full_name'),r.get('html_url'),'GitHub 公开仓库',r.get('description') or '',r.get('updated_at',''))
